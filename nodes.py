@@ -1,0 +1,216 @@
+import json
+import os
+from typing import Literal
+
+from langchain.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.graph import MessagesState
+
+from config import get_research_model, get_generator_model, get_reviewer_model
+from prompts import RESEARCH_PROMPT, ANALYZE_PROMPT, GENERATE_PROMPT, REVIEW_PROMPT
+from tools import RESEARCH_TOOLS
+
+EXPERIENCE_DIR = os.path.join(os.path.dirname(__file__), "experience")
+
+
+def load_experience(state):
+    """Load user domain expertise from experience/*.md files. No LLM call."""
+    merged = []
+    if os.path.isdir(EXPERIENCE_DIR):
+        for fname in sorted(os.listdir(EXPERIENCE_DIR)):
+            if fname.endswith(".md"):
+                path = os.path.join(EXPERIENCE_DIR, fname)
+                with open(path) as f:
+                    merged.append(f.read())
+    experience = "\n\n".join(merged) if merged else "No domain expertise provided."
+    return {"user_experience": experience}
+
+
+def load_feedback(state):
+    """Load human feedback from the path specified in state."""
+    path = state.get("feedback_path", "")
+    feedback = ""
+    if path and os.path.isfile(path):
+        with open(path) as f:
+            feedback = f.read()
+    return {"human_feedback": feedback}
+
+
+def research_feature(state):
+    """Research the feature using LLM with tool-calling loop."""
+    feature = state["feature_name"]
+    experience = state.get("user_experience", "")
+
+    prompt = RESEARCH_PROMPT.format(feature_name=feature, user_experience=experience)
+    model = get_research_model().bind_tools(RESEARCH_TOOLS)
+    messages = [HumanMessage(content=prompt)]
+
+    for _ in range(5):
+        response = model.invoke(messages)
+        if not response.tool_calls:
+            return {"research_notes": response.content, "messages": [response]}
+
+        messages.append(response)
+        for tc in response.tool_calls:
+            tool_name = tc["name"]
+            tool_args = tc["args"]
+            tool_fn = {t.name: t for t in RESEARCH_TOOLS}[tool_name]
+            result = tool_fn.invoke(tool_args)
+            messages.append(ToolMessage(content=str(result), tool_call_id=tc["id"]))
+
+    final = model.invoke(messages)
+    return {"research_notes": final.content, "messages": [final]}
+
+
+def analyze_test_surface(state):
+    """Analyze the test surface from research notes."""
+    feature = state["feature_name"]
+    notes = state.get("research_notes", "")
+    experience = state.get("user_experience", "")
+
+    prompt = ANALYZE_PROMPT.format(
+        feature_name=feature, research_notes=notes, user_experience=experience
+    )
+    json_prompt = prompt + (
+        "\n\nRespond with ONLY valid JSON in this exact structure: "
+        '{"parameters": [...], "states": [...], "interactions": [...], '
+        '"error_conditions": [...], "performance_dimensions": [...]}'
+    )
+    response = get_generator_model().invoke([HumanMessage(content=json_prompt)])
+    try:
+        surface = _parse_json_response(response.content)
+    except (json.JSONDecodeError, KeyError):
+        surface = {
+            "parameters": [],
+            "states": [],
+            "interactions": [],
+            "error_conditions": [],
+            "performance_dimensions": [],
+        }
+    return {"test_surface": surface}
+
+
+def _parse_json_response(content: str) -> dict:
+    """Parse JSON from LLM response, handling markdown code blocks and common issues."""
+    text = content.strip()
+    # Remove markdown code fences
+    if "```json" in text:
+        text = text.split("```json", 1)[1].split("```", 1)[0]
+    elif "```" in text:
+        text = text.split("```", 1)[1].split("```", 1)[0]
+    # Find outermost JSON object
+    start = text.find("{")
+    end = text.rfind("}") + 1
+    if start != -1 and end > start:
+        text = text[start:end]
+    # Try strict parse first
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    # Fallback: fix trailing commas (common LLM mistake)
+    import re
+    fixed = re.sub(r",(\s*[}\]])", r"\1", text)
+    return json.loads(fixed)
+
+
+CATEGORIES = [
+    ("Functional", "basic feature works correctly"),
+    ("Boundary", "parameter boundaries and edge values"),
+    ("Config", "feature combined with compression, post-copy, non-shared storage, etc."),
+    ("Error", "failure modes and error handling"),
+    ("Perf", "throughput, scaling, overhead"),
+    ("Compat", "version, platform, mixed-version environments"),
+    ("Integration", "with bandwidth limits, auto-converge, TLS, RDMA"),
+]
+
+
+def _generate_category(feature: str, category: str, category_desc: str,
+                       surface_json: str, experience: str, feedback: str,
+                       start_id: int) -> list[dict]:
+    """Generate test cases for a single category."""
+    cat_prompt = (
+        f"Feature: {feature}\n"
+        f"Test surface: {surface_json}\n"
+        f"Domain expertise: {experience}\n"
+        f"Human feedback: {feedback}\n\n"
+        f"Generate 4-6 {category} test cases for the '{category_desc}' category.\n"
+        "Respond with ONLY a JSON array, no surrounding text:\n"
+        "["
+        f'{{"id": "TC-{start_id:03d}", "category": "{category}", "title": "...", "priority": "P0|P1|P2", '
+        '"description": "...", "preconditions": [...], "steps": [...], '
+        '"expected": [...], "cleanup": [...], "automation_notes": "..."}}, ...]'
+    )
+    response = get_generator_model().invoke([HumanMessage(content=cat_prompt)])
+    try:
+        cases = _parse_json_response(f'{{"cases":{response.content}}}')["cases"]
+        if isinstance(cases, list):
+            return cases
+    except (json.JSONDecodeError, KeyError, TypeError):
+        pass
+    # Try parsing as bare array
+    try:
+        text = response.content.strip()
+        start = text.find("[")
+        end = text.rfind("]") + 1
+        if start != -1 and end > start:
+            return json.loads(text[start:end])
+    except json.JSONDecodeError:
+        pass
+    return []
+
+
+def generate_test_cases(state):
+    """Generate test cases from test surface analysis, one category at a time."""
+    feature = state["feature_name"]
+    surface = state.get("test_surface", {})
+    experience = state.get("user_experience", "")
+    feedback = state.get("human_feedback", "No human feedback provided yet.")
+
+    surface_json = json.dumps(surface, indent=2)
+    all_cases = []
+    idx = 1
+
+    for cat_name, cat_desc in CATEGORIES:
+        print(f"  Generating {cat_name} cases...")
+        cases = _generate_category(
+            feature, cat_name, cat_desc, surface_json, experience, feedback, idx
+        )
+        for tc in cases:
+            tc["id"] = f"TC-{feature[:2].upper()}-{idx:03d}"
+            tc["category"] = cat_name
+            idx += 1
+        all_cases.extend(cases)
+        print(f"    got {len(cases)} cases")
+
+    print(f"\n  Total: {len(all_cases)} test cases generated")
+    return {
+        "test_cases": all_cases,
+        "messages": [AIMessage(content=f"Generated {len(all_cases)} test cases across {len(CATEGORIES)} categories.")],
+    }
+
+
+def auto_review(state):
+    """Review generated test cases. Returns updated state with review decision."""
+    feature = state["feature_name"]
+    cases = state.get("test_cases", [])
+    iteration = state.get("iteration", 0) + 1
+
+    cases_json = json.dumps(cases, indent=2)
+    prompt = REVIEW_PROMPT.format(feature_name=feature, test_cases=cases_json)
+    response = get_reviewer_model().invoke([HumanMessage(content=prompt)])
+
+    approved = "APPROVED" in response.content
+    return {
+        "review_notes": response.content,
+        "iteration": iteration,
+        "messages": [response],
+    }
+
+
+def route_after_review(state) -> Literal["generate_test_cases", "save_output"]:
+    """Route to save if approved or max iterations reached, else regenerate."""
+    notes = state.get("review_notes", "")
+    iteration = state.get("iteration", 0)
+    if "APPROVED" in notes or iteration >= 3:
+        return "save_output"
+    return "generate_test_cases"

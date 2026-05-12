@@ -1,0 +1,19 @@
+1. For TC-PA-005, why do you set bandwidth set to minimum boundary (1 MB/s), why don't you set it to 20MB/s
+2. For TC-PA-006, why do you set bandwidth to maximum boundary, how is it relevant to parallel migration
+3. For TC-PA-007, why do you mix compression with post-copy, I think it is better to cover precopy+parallel+compression, postcopy+parallel+compression, postcopy+parallel separately, but I would like to know your reason
+4. For TC-PA-008, does storage migration support parallel migration? Give me evidence
+5. For TC-PA-009, why do you mix auto-converge and bandwidth limiting? I would like to know your reason
+6. For TC-PA-011, direct migration is low priority, don't test it
+7. For TC-PA-012, do you think this scenario is necessary? How is it different from non-parallel migration
+8. TC-PA-003 is duplicated with TC-PA-013
+9. For TC-PA-014, explain its necessity
+10. For TC-PA-016, explain its necessity
+11. TC-PA-021 is similar to TC-PA-005
+12. For TC-PA-023, expected result should be migration failing
+13. For TC-PA-024, explain its necessity
+14. For TC-PA-026, we don't test --tunnelled, because it is low priority
+15. TC-PA-027 is duplicated with TC-PA-001, and --parallel-connection=1 is not equivalent to non-parallel migration. when --parallel-connection=1, two connections are set up
+16. TC-PA-029 is duplicated with TC-PA-009
+17. For TC-PA-030, explain its necessity
+18. For TC-PA-031, we don't test RDMA
+19. TC-PA-033 is duplicated with TC-PA-009

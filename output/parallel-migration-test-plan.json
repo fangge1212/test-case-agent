@@ -1,0 +1,1217 @@
+{
+  "feature": "parallel-migration",
+  "summary": "Test plan for parallel-migration \u2014 41 test cases across multiple categories.",
+  "test_cases": [
+    {
+      "id": "TC-PA-001",
+      "category": "Functional",
+      "title": "Verify parallel migration with default settings",
+      "priority": "P0",
+      "description": "Verify that a VM can be successfully migrated using parallel migration with default parallel connections (e.g., 2 or 3) and default bandwidth.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage",
+        "A running VM on source host",
+        "libvirt with parallel migration support enabled"
+      ],
+      "steps": [
+        "Initiate migration with --parallel flag and default connections",
+        "Monitor migration progress via virsh domjobinfo",
+        "Wait for migration to complete"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "VM is running on destination host",
+        "No data corruption or VM downtime beyond acceptable threshold",
+        "Parallel connections are utilized as per default"
+      ],
+      "cleanup": [
+        "Remove VM from destination host if not needed",
+        "Reset any bandwidth limits to default"
+      ],
+      "automation_notes": "Use virsh migrate --live --parallel --parallel-connections 3 <domain> qemu+ssh://dest/system"
+    },
+    {
+      "id": "TC-PA-002",
+      "category": "Functional",
+      "title": "Verify parallel migration with explicit parallel connection count",
+      "priority": "P1",
+      "description": "Verify that setting --parallel-connections to a valid value (e.g., 4) works correctly and speeds up migration.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage",
+        "A running VM with moderate memory (e.g., 4GB)",
+        "Network capable of handling multiple connections"
+      ],
+      "steps": [
+        "Initiate migration with --parallel --parallel-connections 4",
+        "Observe migration speed and parallelism in domjobinfo",
+        "Complete migration"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Multiple parallel connections are established (visible in domjobinfo)",
+        "Migration time is less than or equal to non-parallel migration for same VM"
+      ],
+      "cleanup": [
+        "Remove VM from destination host"
+      ],
+      "automation_notes": "Compare migration time with --parallel-connections 1 to validate speedup"
+    },
+    {
+      "id": "TC-PA-003",
+      "category": "Functional",
+      "title": "Verify parallel migration with compression enabled",
+      "priority": "P1",
+      "description": "Verify that parallel migration works correctly when combined with compression (--compressed).",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage",
+        "A running VM with compressible memory (e.g., idle VM with free memory)",
+        "Compression support enabled in libvirt/QEMU"
+      ],
+      "steps": [
+        "Initiate migration with --parallel --compressed",
+        "Monitor migration progress",
+        "Verify compression statistics in domjobinfo"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Compression is active (compression ratio > 0 in domjobinfo)",
+        "Parallel connections work alongside compression without errors"
+      ],
+      "cleanup": [
+        "Remove VM from destination host"
+      ],
+      "automation_notes": "Check for 'compression' and 'parallel' flags in migration statistics"
+    },
+    {
+      "id": "TC-PA-004",
+      "category": "Functional",
+      "title": "Verify parallel migration with auto-converge enabled",
+      "priority": "P1",
+      "description": "Verify that parallel migration works correctly when auto-converge is enabled to handle dirty page rate.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage",
+        "A running VM with high memory write rate (e.g., stress tool writing to memory)",
+        "Auto-converge support enabled"
+      ],
+      "steps": [
+        "Start a memory stress workload inside the VM",
+        "Initiate migration with --parallel --auto-converge",
+        "Monitor convergence and migration completion"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Auto-converge throttles vCPUs as needed",
+        "Parallel connections remain active during convergence"
+      ],
+      "cleanup": [
+        "Stop stress workload",
+        "Remove VM from destination host"
+      ],
+      "automation_notes": "Use 'stress --vm 2 --vm-bytes 2G' inside VM to generate dirty pages"
+    },
+    {
+      "id": "TC-PA-005",
+      "category": "Functional",
+      "title": "Verify parallel migration with post-copy mode",
+      "priority": "P1",
+      "description": "Verify that parallel migration works correctly in post-copy mode.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage",
+        "A running VM",
+        "Post-copy migration support enabled"
+      ],
+      "steps": [
+        "Initiate migration with --parallel --post-copy",
+        "Allow pre-copy phase to start, then switch to post-copy",
+        "Monitor post-copy page faults and completion"
+      ],
+      "expected": [
+        "Migration switches to post-copy mode successfully",
+        "VM remains responsive during post-copy phase",
+        "Migration completes with all memory transferred via post-copy"
+      ],
+      "cleanup": [
+        "Remove VM from destination host"
+      ],
+      "automation_notes": "Use --post-copy option; verify via domjobinfo that phase changes to 'post-copy'"
+    },
+    {
+      "id": "TC-PA-006",
+      "category": "Functional",
+      "title": "Verify parallel migration with bandwidth limit set to minimum",
+      "priority": "P2",
+      "description": "Verify that parallel migration respects a minimum bandwidth limit (1 MB/s) and still completes.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage",
+        "A running VM with small memory (e.g., 512MB) to avoid timeout",
+        "Bandwidth limiting support"
+      ],
+      "steps": [
+        "Initiate migration with --parallel --bandwidth 1",
+        "Monitor bandwidth usage in domjobinfo",
+        "Wait for migration to complete (may take longer)"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Bandwidth usage does not exceed 1 MB/s per connection or total",
+        "Parallel connections are still established"
+      ],
+      "cleanup": [
+        "Remove VM from destination host",
+        "Reset bandwidth limit to default"
+      ],
+      "automation_notes": "Set a long timeout; verify bandwidth via 'virsh domjobinfo <domain>'"
+    },
+    {
+      "id": "TC-PA-007",
+      "category": "Boundary",
+      "title": "Parallel migration with minimum bandwidth (1 MB/s) and maximum parallelism (16 connections)",
+      "priority": "P1",
+      "description": "Verify parallel migration behavior when bandwidth is set to the minimum allowed value (1 MB/s) and the number of parallel connections is set to the maximum (16). This tests the system's ability to handle extreme resource constraints with high parallelism.",
+      "preconditions": [
+        "Two running VMs on different hosts in the same cluster",
+        "Source host has limited network bandwidth (1 MB/s) configured for migration",
+        "QEMU version supports --parallel-connections up to 16"
+      ],
+      "steps": [
+        "Set migration bandwidth to 1 MB/s on the source host",
+        "Initiate parallel migration with --parallel-connections=16",
+        "Monitor migration progress and throughput",
+        "Wait for migration to complete or timeout"
+      ],
+      "expected": [
+        "Migration proceeds without immediate failure",
+        "Throughput is capped at approximately 1 MB/s",
+        "Migration completes successfully within a reasonable time (or fails gracefully if timeout is exceeded)",
+        "No data corruption on the destination VM"
+      ],
+      "cleanup": [
+        "Reset migration bandwidth to default",
+        "Verify source VM is shut down and destination VM is running",
+        "Remove any temporary migration state files"
+      ],
+      "automation_notes": "Use QMP commands to set bandwidth and monitor migration. Set a generous timeout (e.g., 10 minutes) to account for slow migration."
+    },
+    {
+      "id": "TC-PA-008",
+      "category": "Boundary",
+      "title": "Parallel migration with maximum bandwidth (unlimited) and minimum parallelism (1 connection)",
+      "priority": "P1",
+      "description": "Verify parallel migration behavior when bandwidth is unlimited and only 1 parallel connection is used. This tests the boundary where parallelism is minimal but bandwidth is maximal.",
+      "preconditions": [
+        "Two running VMs on different hosts in the same cluster",
+        "Source host has unlimited bandwidth for migration",
+        "QEMU version supports --parallel-connections=1"
+      ],
+      "steps": [
+        "Set migration bandwidth to 0 (unlimited) on the source host",
+        "Initiate parallel migration with --parallel-connections=1",
+        "Monitor migration progress and throughput",
+        "Wait for migration to complete"
+      ],
+      "expected": [
+        "Migration uses only 1 parallel connection",
+        "Throughput is not artificially limited",
+        "Migration completes successfully",
+        "No performance degradation compared to non-parallel migration"
+      ],
+      "cleanup": [
+        "Reset migration bandwidth to default",
+        "Verify destination VM is running",
+        "Clean up any migration logs"
+      ],
+      "automation_notes": "Compare migration time with a non-parallel migration under the same conditions to ensure no regression."
+    },
+    {
+      "id": "TC-PA-009",
+      "category": "Boundary",
+      "title": "Parallel migration with zero downtime (--downtime-limit=0) and multiple connections",
+      "priority": "P2",
+      "description": "Verify parallel migration behavior when the downtime limit is set to 0 (aggressive zero-downtime requirement) with multiple parallel connections. This tests the boundary of the downtime parameter.",
+      "preconditions": [
+        "Two running VMs on different hosts in the same cluster",
+        "VM has moderate memory pressure (e.g., 50% utilization)",
+        "QEMU version supports --downtime-limit and --parallel-connections"
+      ],
+      "steps": [
+        "Set migration downtime limit to 0 ms",
+        "Initiate parallel migration with --parallel-connections=4",
+        "Monitor migration progress and actual downtime",
+        "Wait for migration to complete"
+      ],
+      "expected": [
+        "Migration attempts to achieve zero downtime",
+        "Actual downtime is as close to 0 as possible (may be slightly higher due to overhead)",
+        "Migration completes successfully or fails gracefully if zero downtime is unachievable",
+        "No VM crash or data loss"
+      ],
+      "cleanup": [
+        "Reset downtime limit to default",
+        "Verify destination VM is running",
+        "Check VM logs for any errors"
+      ],
+      "automation_notes": "Use QMP to set downtime-limit. Measure actual downtime using guest agent or network ping."
+    },
+    {
+      "id": "TC-PA-010",
+      "category": "Boundary",
+      "title": "Parallel migration with maximum parallel connections (16) and large VM memory (256 GB)",
+      "priority": "P1",
+      "description": "Verify parallel migration behavior when the maximum number of parallel connections (16) is used with a large memory VM (256 GB). This tests the boundary of parallelism with high memory pressure.",
+      "preconditions": [
+        "Two hosts with sufficient network bandwidth (e.g., 10 Gbps)",
+        "VM with 256 GB RAM and active workload (e.g., memory-intensive application)",
+        "QEMU version supports --parallel-connections=16"
+      ],
+      "steps": [
+        "Start a memory-intensive workload on the source VM",
+        "Initiate parallel migration with --parallel-connections=16",
+        "Monitor migration progress, throughput, and memory dirtying rate",
+        "Wait for migration to complete"
+      ],
+      "expected": [
+        "All 16 parallel connections are utilized",
+        "Migration completes within a reasonable time (e.g., less than 30 minutes)",
+        "No excessive memory pressure or thrashing",
+        "Destination VM resumes correctly with the workload intact"
+      ],
+      "cleanup": [
+        "Stop the workload on the destination VM",
+        "Verify data integrity",
+        "Reset any custom migration settings"
+      ],
+      "automation_notes": "Use a memory-benchmark tool to generate consistent memory pressure. Monitor network utilization to confirm all connections are active."
+    },
+    {
+      "id": "TC-PA-011",
+      "category": "Boundary",
+      "title": "Parallel migration with minimum parallel connections (1) and maximum bandwidth (unlimited) during post-copy",
+      "priority": "P2",
+      "description": "Verify parallel migration behavior when post-copy is used with only 1 parallel connection and unlimited bandwidth. This tests the boundary of parallelism in post-copy mode.",
+      "preconditions": [
+        "Two running VMs on different hosts in the same cluster",
+        "Source host has unlimited bandwidth",
+        "QEMU version supports post-copy and --parallel-connections=1"
+      ],
+      "steps": [
+        "Set migration bandwidth to 0 (unlimited)",
+        "Initiate parallel migration with --parallel-connections=1 and --postcopy",
+        "Monitor migration progress, especially during the post-copy phase",
+        "Wait for migration to complete"
+      ],
+      "expected": [
+        "Post-copy migration uses only 1 parallel connection",
+        "Unlimited bandwidth is available for page faults",
+        "Migration completes successfully",
+        "No excessive page fault latency"
+      ],
+      "cleanup": [
+        "Reset bandwidth to default",
+        "Verify destination VM is running",
+        "Clean up any post-copy state"
+      ],
+      "automation_notes": "Monitor page fault latency during post-copy phase. Compare with multi-connection post-copy for reference."
+    },
+    {
+      "id": "TC-PA-012",
+      "category": "Boundary",
+      "title": "Parallel migration with zero bandwidth (0 MB/s) and default parallelism",
+      "priority": "P2",
+      "description": "Verify parallel migration behavior when bandwidth is set to 0 (unlimited) but the system interprets 0 as 'no bandwidth limit'. This tests the boundary of the bandwidth parameter interpretation.",
+      "preconditions": [
+        "Two running VMs on different hosts in the same cluster",
+        "Source host has no explicit bandwidth limit",
+        "QEMU version supports bandwidth setting via QMP"
+      ],
+      "steps": [
+        "Set migration bandwidth to 0 MB/s via QMP (interpreted as unlimited)",
+        "Initiate parallel migration with default parallelism (e.g., 2 or 4)",
+        "Monitor migration progress and throughput",
+        "Wait for migration to complete"
+      ],
+      "expected": [
+        "Bandwidth is not artificially limited (throughput matches network capacity)",
+        "Migration uses default number of parallel connections",
+        "Migration completes successfully",
+        "No unexpected behavior due to bandwidth=0"
+      ],
+      "cleanup": [
+        "Reset bandwidth to default",
+        "Verify destination VM is running",
+        "Check network utilization logs"
+      ],
+      "automation_notes": "Ensure the test environment has sufficient network capacity to avoid false positives. Document the interpretation of bandwidth=0 in the test report."
+    },
+    {
+      "id": "TC-PA-013",
+      "category": "Config",
+      "title": "Parallel migration with pre-copy and compression on shared storage",
+      "priority": "P0",
+      "description": "Verify that parallel migration works correctly when combined with pre-copy migration and compression on shared storage.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage (e.g., NFS, iSCSI)",
+        "A running VM on host A with memory-intensive workload",
+        "libvirt and QEMU with parallel migration support enabled"
+      ],
+      "steps": [
+        "Initiate migration from host A to host B with: --live --parallel --parallel-connections=3 --compressed --compression-mt --compression-level=1",
+        "Monitor migration progress via 'virsh domjobinfo'",
+        "Wait for migration to complete",
+        "Verify VM state on host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "VM continues running on host B with no data loss",
+        "Compression is active during migration (check QEMU logs or stats)",
+        "Parallel connections are utilized (verify via migration statistics)"
+      ],
+      "cleanup": [
+        "Power off the VM on host B",
+        "Remove any temporary migration artifacts"
+      ],
+      "automation_notes": "Use virsh migrate with --verbose flag; capture job statistics before and after migration."
+    },
+    {
+      "id": "TC-PA-014",
+      "category": "Config",
+      "title": "Parallel migration with post-copy and compression on non-shared storage",
+      "priority": "P1",
+      "description": "Verify that parallel migration works with post-copy mode and compression when storage is not shared between hosts.",
+      "preconditions": [
+        "Two hosts with local storage only (no shared storage)",
+        "A running VM on host A with active I/O",
+        "libvirt and QEMU supporting post-copy and parallel migration"
+      ],
+      "steps": [
+        "Initiate migration from host A to host B with: --live --parallel --parallel-connections=2 --postcopy --compressed --compression-mt",
+        "Monitor migration progress; verify post-copy switch happens after memory pre-copy phase",
+        "Wait for migration to complete",
+        "Verify VM state and disk contents on host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Post-copy phase activates after pre-copy threshold",
+        "Compression is applied during both pre-copy and post-copy phases",
+        "VM remains responsive during post-copy phase",
+        "Disk data is fully transferred to host B"
+      ],
+      "cleanup": [
+        "Shut down VM on host B",
+        "Clean up any temporary storage files"
+      ],
+      "automation_notes": "Use --postcopy --postcopy-bandwidth to control post-copy bandwidth; monitor with domjobinfo for post-copy state."
+    },
+    {
+      "id": "TC-PA-015",
+      "category": "Config",
+      "title": "Parallel migration with post-copy only (no compression) on non-shared storage",
+      "priority": "P1",
+      "description": "Verify that parallel migration works with post-copy mode alone (without compression) on non-shared storage to isolate post-copy behavior.",
+      "preconditions": [
+        "Two hosts with local storage only",
+        "A running VM on host A with moderate memory usage",
+        "libvirt and QEMU supporting post-copy and parallel migration"
+      ],
+      "steps": [
+        "Initiate migration from host A to host B with: --live --parallel --parallel-connections=4 --postcopy",
+        "Monitor migration progress; confirm post-copy phase starts",
+        "Simulate a network interruption during post-copy (optional stress test)",
+        "Wait for migration to complete",
+        "Verify VM state on host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Post-copy phase is clearly visible in migration statistics",
+        "VM continues to run on host B without corruption",
+        "No compression artifacts or errors in logs"
+      ],
+      "cleanup": [
+        "Power off VM on host B",
+        "Remove any residual disk images"
+      ],
+      "automation_notes": "Use --postcopy --postcopy-bandwidth=100M to limit post-copy bandwidth; check for post-copy specific events in QEMU monitor."
+    },
+    {
+      "id": "TC-PA-016",
+      "category": "Config",
+      "title": "Parallel migration with pre-copy and compression on non-shared storage",
+      "priority": "P0",
+      "description": "Verify that parallel migration with pre-copy and compression works correctly when storage is not shared between hosts.",
+      "preconditions": [
+        "Two hosts with local storage only",
+        "A running VM on host A with a large disk image and memory workload",
+        "libvirt and QEMU with parallel migration and compression support"
+      ],
+      "steps": [
+        "Initiate migration from host A to host B with: --live --parallel --parallel-connections=3 --compressed --compression-mt --compression-level=9",
+        "Monitor migration progress and bandwidth usage",
+        "Wait for migration to complete",
+        "Verify VM state and disk integrity on host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Compression is active and reduces data transfer size",
+        "Parallel connections are used to speed up transfer",
+        "VM remains operational throughout migration",
+        "Disk data is fully migrated to host B"
+      ],
+      "cleanup": [
+        "Shut down VM on host B",
+        "Remove temporary storage files"
+      ],
+      "automation_notes": "Use --copy-storage-all for non-shared storage; monitor compression ratio via migration statistics."
+    },
+    {
+      "id": "TC-PA-017",
+      "category": "Config",
+      "title": "Parallel migration with post-copy and compression on shared storage",
+      "priority": "P2",
+      "description": "Verify that parallel migration with post-copy and compression works on shared storage, ensuring post-copy behavior is correct even when storage is shared.",
+      "preconditions": [
+        "Two hosts in a cluster with shared storage (e.g., NFS, iSCSI)",
+        "A running VM on host A with memory-intensive workload",
+        "libvirt and QEMU supporting post-copy and parallel migration"
+      ],
+      "steps": [
+        "Initiate migration from host A to host B with: --live --parallel --parallel-connections=2 --postcopy --compressed --compression-mt",
+        "Monitor migration progress; verify post-copy phase starts",
+        "Wait for migration to complete",
+        "Verify VM state on host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Post-copy phase activates as expected",
+        "Compression is applied during memory transfer",
+        "No storage-related errors since storage is shared",
+        "VM continues running on host B"
+      ],
+      "cleanup": [
+        "Power off VM on host B",
+        "No storage cleanup needed (shared storage)"
+      ],
+      "automation_notes": "Since storage is shared, --copy-storage-all is not needed; focus on memory migration statistics."
+    },
+    {
+      "id": "TC-PA-018",
+      "category": "Error",
+      "title": "Parallel migration fails when source host becomes unreachable mid-migration",
+      "priority": "P0",
+      "description": "Verify that parallel migration handles the failure gracefully when the source host becomes unreachable during the migration process, ensuring no data corruption and proper cleanup.",
+      "preconditions": [
+        "Two hosts (source and destination) with libvirt and QEMU installed",
+        "A running VM on the source host with memory size >= 4GB",
+        "Network connectivity between hosts",
+        "Parallel migration enabled with --parallel --parallel-connections 3"
+      ],
+      "steps": [
+        "Initiate parallel migration of the VM from source to destination using virsh migrate --live --parallel --parallel-connections 3",
+        "During migration (e.g., after 30% progress), simulate network failure by disconnecting the source host's network interface",
+        "Wait for migration timeout or failure detection",
+        "Check the state of the VM on both hosts"
+      ],
+      "expected": [
+        "Migration fails with a clear error message indicating loss of connection to source host",
+        "VM on source host remains in a consistent state (not corrupted)",
+        "No orphaned VM or resources on the destination host",
+        "VM can be resumed or restarted on the source host after network restoration"
+      ],
+      "cleanup": [
+        "Restore network connectivity on source host",
+        "Destroy any leftover VM processes on destination host",
+        "Verify source VM is operational"
+      ],
+      "automation_notes": "Use network namespaces or iptables to simulate network failure. Monitor migration progress via virsh domjobinfo."
+    },
+    {
+      "id": "TC-PA-019",
+      "category": "Error",
+      "title": "Parallel migration fails due to insufficient disk space on destination host",
+      "priority": "P1",
+      "description": "Verify that parallel migration fails gracefully when the destination host does not have enough disk space to accommodate the VM's storage, and that appropriate error is reported.",
+      "preconditions": [
+        "Two hosts with libvirt installed",
+        "A running VM with a disk image of size 10GB on source host",
+        "Destination host has less than 10GB free space on the storage pool",
+        "Parallel migration enabled"
+      ],
+      "steps": [
+        "Attempt to migrate the VM using parallel migration with --parallel --parallel-connections 2",
+        "Observe the migration process and error output",
+        "Check the destination host for any partial files or leftover resources"
+      ],
+      "expected": [
+        "Migration fails with an error indicating 'No space left on device' or similar disk space error",
+        "No partial or corrupted disk images remain on the destination host",
+        "Source VM remains unchanged and operational",
+        "Error message is clear and actionable"
+      ],
+      "cleanup": [
+        "Remove any temporary files created on destination host",
+        "Ensure source VM is still running and can be shut down cleanly"
+      ],
+      "automation_notes": "Use a small disk image and fill the destination storage pool to near capacity. Verify cleanup with 'virsh vol-list'."
+    },
+    {
+      "id": "TC-PA-020",
+      "category": "Error",
+      "title": "Parallel migration fails when destination host runs incompatible QEMU version",
+      "priority": "P1",
+      "description": "Verify that parallel migration fails with a clear error when the destination host runs a QEMU version that is incompatible with the source host's QEMU version.",
+      "preconditions": [
+        "Two hosts with libvirt installed",
+        "Source host runs QEMU version X, destination host runs QEMU version Y where Y is known to be incompatible (e.g., major version difference)",
+        "A running VM on source host",
+        "Parallel migration enabled"
+      ],
+      "steps": [
+        "Initiate parallel migration using virsh migrate --live --parallel",
+        "Observe the migration attempt and error output",
+        "Check libvirt logs on both hosts for detailed error messages"
+      ],
+      "expected": [
+        "Migration fails with an error indicating QEMU version incompatibility (e.g., 'Target QEMU version mismatch' or 'Migration is not supported')",
+        "No changes are made to the destination host",
+        "Source VM continues to run normally",
+        "Error message clearly states the version mismatch"
+      ],
+      "cleanup": [
+        "Ensure source VM is still running",
+        "No cleanup needed on destination host as no resources were allocated"
+      ],
+      "automation_notes": "Use two different QEMU packages (e.g., qemu-6.2 vs qemu-7.0). Check compatibility matrix beforehand."
+    },
+    {
+      "id": "TC-PA-021",
+      "category": "Error",
+      "title": "Parallel migration fails when --parallel-connections exceeds maximum supported value",
+      "priority": "P2",
+      "description": "Verify that specifying an excessively high number of parallel connections results in a graceful failure with an informative error message.",
+      "preconditions": [
+        "Two hosts with libvirt installed",
+        "A running VM on source host",
+        "Knowledge of the maximum supported parallel connections (e.g., 16 or 32)"
+      ],
+      "steps": [
+        "Attempt to migrate the VM with --parallel --parallel-connections 100 (or a value clearly exceeding the maximum)",
+        "Observe the error output from virsh",
+        "Check libvirt logs for any additional details"
+      ],
+      "expected": [
+        "Migration fails immediately with an error such as 'Invalid argument: parallel-connections value 100 exceeds maximum supported value'",
+        "No migration process is started",
+        "Source VM remains unaffected",
+        "Error message indicates the valid range for parallel-connections"
+      ],
+      "cleanup": [
+        "No cleanup required as migration did not start"
+      ],
+      "automation_notes": "Determine the maximum value from QEMU source or documentation. Test with values like 0, negative, and very large numbers."
+    },
+    {
+      "id": "TC-PA-022",
+      "category": "Error",
+      "title": "Parallel migration fails when VM is paused or has active I/O errors during migration",
+      "priority": "P1",
+      "description": "Verify that parallel migration handles the case where the VM enters a paused state due to I/O errors during the migration process, ensuring proper error reporting and VM state preservation.",
+      "preconditions": [
+        "Two hosts with libvirt installed",
+        "A running VM on source host with a disk that can be forced into I/O error (e.g., using device mapper or fault injection)",
+        "Parallel migration enabled with --parallel --parallel-connections 2"
+      ],
+      "steps": [
+        "Start parallel migration of the VM",
+        "During migration, induce an I/O error on the VM's disk (e.g., by detaching the backing storage or using blkdebug)",
+        "Observe the VM state and migration progress",
+        "Check the error output from virsh and libvirt logs"
+      ],
+      "expected": [
+        "Migration fails or pauses with an error indicating I/O failure",
+        "VM on source host is paused (not destroyed) due to I/O error",
+        "VM can be resumed after fixing the I/O issue",
+        "No data corruption on the source VM's disk"
+      ],
+      "cleanup": [
+        "Fix the I/O error on the source disk",
+        "Resume the VM on the source host",
+        "Verify VM is operational"
+      ],
+      "automation_notes": "Use QEMU's blkdebug or a custom block device to inject errors. Monitor VM state with 'virsh domstate'."
+    },
+    {
+      "id": "TC-PA-023",
+      "category": "Error",
+      "title": "Parallel migration fails when authentication credentials are invalid on destination host",
+      "priority": "P2",
+      "description": "Verify that parallel migration fails with an authentication error when the source host cannot authenticate to the destination host's libvirt daemon.",
+      "preconditions": [
+        "Two hosts with libvirt installed",
+        "Destination host configured with SASL or TLS authentication",
+        "Source host has incorrect or missing credentials for the destination",
+        "A running VM on source host",
+        "Parallel migration enabled"
+      ],
+      "steps": [
+        "Attempt to migrate the VM using parallel migration to the destination URI (e.g., qemu+tcp://dest/system)",
+        "Observe the error output from virsh",
+        "Check authentication logs on the destination host"
+      ],
+      "expected": [
+        "Migration fails with an authentication error (e.g., 'authentication failed' or 'access denied')",
+        "No migration data is transferred",
+        "Source VM remains running",
+        "Error message indicates the authentication failure reason"
+      ],
+      "cleanup": [
+        "No cleanup needed as migration did not start",
+        "Optionally restore correct credentials for future tests"
+      ],
+      "automation_notes": "Set up SASL on destination with a test user, then attempt migration with wrong password or no credentials. Use 'virsh -c' to specify the destination URI."
+    },
+    {
+      "id": "TC-PA-024",
+      "category": "Perf",
+      "title": "Throughput scaling with parallel connections (pre-copy)",
+      "priority": "P0",
+      "description": "Measure migration throughput and total time for a 4GB VM using 1, 2, 4, 8, and 16 parallel connections under pre-copy. Verify throughput scales linearly up to 8 connections.",
+      "preconditions": [
+        "Two hosts with 25GbE network, no bandwidth limit",
+        "Source VM with 4GB RAM, idle workload",
+        "libvirt with parallel migration support"
+      ],
+      "steps": [
+        "Start VM on source host",
+        "For each N in [1, 2, 4, 8, 16]:",
+        "  Run migration with --parallel-connections=N --bandwidth=0",
+        "  Record total migration time and throughput from qemu-monitor",
+        "  Reset VM state between runs"
+      ],
+      "expected": [
+        "Throughput increases with N up to 8 connections",
+        "Throughput at N=16 is not lower than N=8",
+        "Total migration time decreases monotonically up to N=8"
+      ],
+      "cleanup": [
+        "Destroy migrated VM",
+        "Reset network configuration"
+      ],
+      "automation_notes": "Use perf script to collect qemu migration stats; plot throughput vs connections"
+    },
+    {
+      "id": "TC-PA-025",
+      "category": "Perf",
+      "title": "Overhead of parallel migration vs serial migration",
+      "priority": "P0",
+      "description": "Compare CPU overhead and memory dirtying rate during parallel migration (--parallel-connections=4) vs serial migration for a write-intensive VM.",
+      "preconditions": [
+        "Two hosts with 10GbE network",
+        "Source VM with 8GB RAM, running fio write workload (4KB random writes, 50% dirty rate)",
+        "perf or libvirt stats enabled"
+      ],
+      "steps": [
+        "Start VM with write workload",
+        "Run serial migration (no --parallel), record host CPU usage and dirty rate",
+        "Reset VM, run parallel migration with --parallel-connections=4",
+        "Record same metrics",
+        "Compare CPU utilization and migration time"
+      ],
+      "expected": [
+        "Parallel migration completes faster than serial",
+        "Host CPU overhead for parallel migration is < 20% higher than serial",
+        "Dirty rate does not increase significantly during parallel migration"
+      ],
+      "cleanup": [
+        "Stop fio workload",
+        "Destroy migrated VM"
+      ],
+      "automation_notes": "Use sar or libvirt domstats to collect CPU; use qemu 'query-migrate' for dirty rate"
+    },
+    {
+      "id": "TC-PA-026",
+      "category": "Perf",
+      "title": "Scaling with VM memory size under parallel migration",
+      "priority": "P1",
+      "description": "Measure migration time for VMs with 1GB, 4GB, 16GB, and 64GB RAM using fixed 4 parallel connections. Verify sub-linear scaling of migration time with memory size.",
+      "preconditions": [
+        "Two hosts with 25GbE network, no bandwidth limit",
+        "Source VMs with varying RAM sizes, idle workload",
+        "libvirt with parallel migration support"
+      ],
+      "steps": [
+        "For each VM size [1GB, 4GB, 16GB, 64GB]:",
+        "  Start VM on source host",
+        "  Run migration with --parallel-connections=4 --bandwidth=0",
+        "  Record total migration time and throughput",
+        "  Reset environment"
+      ],
+      "expected": [
+        "Migration time increases sub-linearly with memory size",
+        "Throughput remains stable across all VM sizes",
+        "No migration failures due to memory size"
+      ],
+      "cleanup": [
+        "Destroy all migrated VMs"
+      ],
+      "automation_notes": "Use libvirt domain XML to define memory; ensure sufficient host RAM for 64GB VM"
+    },
+    {
+      "id": "TC-PA-027",
+      "category": "Perf",
+      "title": "Impact of bandwidth limiting on parallel migration throughput",
+      "priority": "P1",
+      "description": "Measure migration time and throughput for a 4GB VM with 4 parallel connections under bandwidth limits of 100MB/s, 500MB/s, 1GB/s, and unlimited. Verify bandwidth cap is honored per connection.",
+      "preconditions": [
+        "Two hosts with 25GbE network",
+        "Source VM with 4GB RAM, idle workload",
+        "libvirt with parallel migration and bandwidth control"
+      ],
+      "steps": [
+        "Start VM on source host",
+        "For each bandwidth limit [100MB/s, 500MB/s, 1GB/s, 0 (unlimited)]:",
+        "  Run migration with --parallel-connections=4 --bandwidth=<limit>",
+        "  Record total migration time and per-connection throughput from qemu",
+        "  Reset VM state"
+      ],
+      "expected": [
+        "Total throughput does not exceed bandwidth limit * 4",
+        "Migration time decreases as bandwidth limit increases",
+        "Per-connection throughput is roughly equal"
+      ],
+      "cleanup": [
+        "Destroy migrated VM"
+      ],
+      "automation_notes": "Use qemu HMP 'info migrate' to get per-channel stats; verify bandwidth cap with iperf on migration network"
+    },
+    {
+      "id": "TC-PA-028",
+      "category": "Perf",
+      "title": "Parallel migration overhead with compression enabled",
+      "priority": "P2",
+      "description": "Measure CPU overhead and migration time for parallel migration (4 connections) with and without zlib compression (compress-level=1) for a 4GB VM with compressible data (zero pages).",
+      "preconditions": [
+        "Two hosts with 10GbE network",
+        "Source VM with 4GB RAM, 80% zero-filled pages (preallocated via qemu-img)",
+        "libvirt with parallel migration and compression support"
+      ],
+      "steps": [
+        "Start VM with zero-filled memory",
+        "Run parallel migration (4 connections) without compression, record CPU and time",
+        "Reset VM, run parallel migration with --compress --compress-level=1",
+        "Record same metrics",
+        "Compare results"
+      ],
+      "expected": [
+        "Compression reduces migration time by at least 30% for zero-filled data",
+        "CPU overhead with compression is < 50% higher than without",
+        "No migration failure"
+      ],
+      "cleanup": [
+        "Destroy migrated VM"
+      ],
+      "automation_notes": "Use qemu-img create -f qcow2 with preallocation=metadata; use sar for CPU"
+    },
+    {
+      "id": "TC-PA-029",
+      "category": "Perf",
+      "title": "Parallel migration scaling with concurrent VM migrations",
+      "priority": "P2",
+      "description": "Measure total throughput and completion time when migrating 2, 4, and 8 VMs simultaneously (each 2GB RAM, 2 parallel connections) between two hosts.",
+      "preconditions": [
+        "Two hosts with 40GbE network, no bandwidth limit",
+        "8 VMs with 2GB RAM each, idle workload, on source host",
+        "libvirt with parallel migration support"
+      ],
+      "steps": [
+        "Start all VMs on source host",
+        "For each N in [2, 4, 8]:",
+        "  Initiate parallel migration for N VMs simultaneously (each with --parallel-connections=2)",
+        "  Record total wall-clock time until all N migrations complete",
+        "  Record aggregate throughput from all migrations",
+        "  Reset all VMs to source host"
+      ],
+      "expected": [
+        "Total wall-clock time increases sub-linearly with N",
+        "Aggregate throughput scales up to network capacity",
+        "No migration failures due to resource contention"
+      ],
+      "cleanup": [
+        "Destroy all migrated VMs",
+        "Reset network configuration"
+      ],
+      "automation_notes": "Use libvirt parallel migration API; use parallel SSH to start migrations; collect stats via virsh domjobinfo"
+    },
+    {
+      "id": "TC-PA-030",
+      "category": "Compat",
+      "title": "Parallel migration between two different minor versions of QEMU (e.g., 8.0 -> 8.1)",
+      "priority": "P1",
+      "description": "Verify that parallel migration works correctly when source and target hosts run different minor versions of QEMU/KVM (e.g., 8.0.0 and 8.1.0). This ensures forward/backward compatibility of the parallel migration feature across minor releases.",
+      "preconditions": [
+        "Two hosts: Host A with QEMU 8.0.0, Host B with QEMU 8.1.0",
+        "Both hosts have libvirt and a shared storage backend (e.g., NFS)",
+        "A running VM on Host A with 4 vCPUs, 8GB RAM, and a 20GB disk",
+        "Network connectivity between hosts with sufficient bandwidth (e.g., 10 Gbps)"
+      ],
+      "steps": [
+        "Initiate a parallel migration from Host A (QEMU 8.0.0) to Host B (QEMU 8.1.0) using --parallel-connections=3",
+        "Monitor migration progress via 'virsh domjobinfo' on the target host",
+        "Wait for migration to complete",
+        "Verify VM state on Host B after migration"
+      ],
+      "expected": [
+        "Migration completes successfully without errors",
+        "VM is running on Host B with all data intact",
+        "No compatibility warnings or failures in QEMU logs",
+        "Performance is comparable to same-version parallel migration"
+      ],
+      "cleanup": [
+        "Destroy the VM on Host B",
+        "Clean up any temporary migration files"
+      ],
+      "automation_notes": "Use two VMs with different QEMU versions. Automate version detection and migration initiation via libvirt Python API."
+    },
+    {
+      "id": "TC-PA-031",
+      "category": "Compat",
+      "title": "Parallel migration between x86_64 and aarch64 hosts (cross-architecture)",
+      "priority": "P2",
+      "description": "Verify that parallel migration fails gracefully with a clear error when attempted between hosts of different CPU architectures (x86_64 -> aarch64). This tests the compatibility boundary of the feature.",
+      "preconditions": [
+        "Host A: x86_64 architecture with QEMU/KVM",
+        "Host B: aarch64 architecture with QEMU/KVM",
+        "Both hosts have libvirt and network connectivity",
+        "A running VM on Host A with default x86_64 CPU model"
+      ],
+      "steps": [
+        "Attempt to migrate the VM from Host A (x86_64) to Host B (aarch64) using --parallel-connections=2",
+        "Observe the migration initiation and any error messages",
+        "Check libvirt and QEMU logs on both hosts"
+      ],
+      "expected": [
+        "Migration fails immediately with an error message indicating architecture mismatch",
+        "No partial data transfer or VM corruption occurs",
+        "VM remains running on Host A"
+      ],
+      "cleanup": [
+        "Ensure VM is still running on Host A",
+        "No cleanup needed on Host B"
+      ],
+      "automation_notes": "Use two distinct hardware platforms or emulated environments. Verify error code and message parsing."
+    },
+    {
+      "id": "TC-PA-032",
+      "category": "Compat",
+      "title": "Parallel migration with mixed QEMU versions (major version upgrade: 7.2 -> 8.0)",
+      "priority": "P1",
+      "description": "Verify that parallel migration works (or fails gracefully) when migrating from QEMU 7.2 to QEMU 8.0, testing major version compatibility. This is critical for upgrade scenarios.",
+      "preconditions": [
+        "Host A with QEMU 7.2.0, Host B with QEMU 8.0.0",
+        "Both hosts have libvirt and shared storage",
+        "A running VM on Host A with 2 vCPUs, 4GB RAM",
+        "Network connectivity between hosts"
+      ],
+      "steps": [
+        "Initiate parallel migration from Host A (7.2) to Host B (8.0) with --parallel-connections=2",
+        "Monitor migration progress",
+        "If migration completes, verify VM functionality on Host B",
+        "If migration fails, capture the error message"
+      ],
+      "expected": [
+        "Migration either completes successfully or fails with a clear compatibility error",
+        "If successful, VM runs correctly on Host B with all features intact",
+        "If failed, VM remains running on Host A with no data loss"
+      ],
+      "cleanup": [
+        "If migration succeeded, destroy VM on Host B",
+        "If migration failed, ensure VM is still running on Host A"
+      ],
+      "automation_notes": "Test both success and failure scenarios. Document the exact QEMU versions used. Consider testing both directions (7.2->8.0 and 8.0->7.2)."
+    },
+    {
+      "id": "TC-PA-033",
+      "category": "Compat",
+      "title": "Parallel migration between different Linux distributions (e.g., RHEL 9 -> Ubuntu 22.04)",
+      "priority": "P2",
+      "description": "Verify that parallel migration works across different host OS distributions, ensuring that the feature is not tied to a specific distribution's QEMU packaging.",
+      "preconditions": [
+        "Host A: RHEL 9 with QEMU 8.0.0 (from distribution packages)",
+        "Host B: Ubuntu 22.04 with QEMU 8.0.0 (from distribution packages)",
+        "Both hosts have libvirt and shared storage",
+        "A running VM on Host A with 2 vCPUs, 4GB RAM"
+      ],
+      "steps": [
+        "Initiate parallel migration from Host A (RHEL) to Host B (Ubuntu) with --parallel-connections=3",
+        "Monitor migration progress",
+        "Wait for migration to complete",
+        "Verify VM state and performance on Host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "VM is fully functional on Host B",
+        "No distribution-specific errors in logs"
+      ],
+      "cleanup": [
+        "Destroy VM on Host B",
+        "Clean up any temporary files"
+      ],
+      "automation_notes": "Use two VMs with different Linux distributions. Ensure QEMU versions are identical to isolate OS differences."
+    },
+    {
+      "id": "TC-PA-034",
+      "category": "Compat",
+      "title": "Parallel migration with mixed CPU models (host-passthrough vs host-model)",
+      "priority": "P2",
+      "description": "Verify that parallel migration handles CPU model differences between source and target hosts, specifically when source uses host-passthrough and target uses host-model.",
+      "preconditions": [
+        "Two hosts with different CPU generations (e.g., Intel Skylake vs Cascade Lake)",
+        "Both hosts have QEMU 8.0.0 and libvirt",
+        "A running VM on Host A with CPU mode 'host-passthrough'",
+        "Shared storage between hosts"
+      ],
+      "steps": [
+        "Configure target host B to use CPU mode 'host-model'",
+        "Initiate parallel migration from Host A to Host B with --parallel-connections=2",
+        "Monitor migration progress",
+        "Check if migration succeeds or fails with CPU compatibility error"
+      ],
+      "expected": [
+        "Migration either succeeds with CPU feature negotiation or fails with a clear error about CPU incompatibility",
+        "If successful, VM runs on Host B with appropriate CPU features",
+        "If failed, VM remains on Host A"
+      ],
+      "cleanup": [
+        "If migration succeeded, destroy VM on Host B",
+        "If failed, ensure VM is still running on Host A"
+      ],
+      "automation_notes": "Use two physical hosts or VMs with different CPU flags. Test both success and failure paths."
+    },
+    {
+      "id": "TC-PA-035",
+      "category": "Compat",
+      "title": "Parallel migration with different libvirt versions (7.10 -> 9.0)",
+      "priority": "P1",
+      "description": "Verify that parallel migration works correctly when libvirt versions differ between source and target, as libvirt handles the migration protocol and QEMU capabilities.",
+      "preconditions": [
+        "Host A: libvirt 7.10.0 with QEMU 8.0.0",
+        "Host B: libvirt 9.0.0 with QEMU 8.0.0",
+        "Both hosts have shared storage and network connectivity",
+        "A running VM on Host A with 4 vCPUs, 8GB RAM"
+      ],
+      "steps": [
+        "Initiate parallel migration from Host A (libvirt 7.10) to Host B (libvirt 9.0) with --parallel-connections=3",
+        "Monitor migration via 'virsh domjobinfo' on both hosts",
+        "Wait for migration to complete",
+        "Verify VM state and network connectivity on Host B"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "VM is running on Host B with all devices and network working",
+        "No libvirt version mismatch errors in logs"
+      ],
+      "cleanup": [
+        "Destroy VM on Host B",
+        "Clean up any migration-related temporary files"
+      ],
+      "automation_notes": "Use two VMs with different libvirt versions. Test both directions (older->newer and newer->older) if possible."
+    },
+    {
+      "id": "TC-PA-036",
+      "category": "Integration",
+      "title": "Parallel migration with bandwidth limit and auto-converge",
+      "priority": "P1",
+      "description": "Verify that parallel migration works correctly when both bandwidth limit and auto-converge are enabled simultaneously.",
+      "preconditions": [
+        "Two hosts with QEMU/KVM and libvirt installed",
+        "Source VM running with 4GB RAM and moderate workload",
+        "Shared storage or NFS configured",
+        "Network connectivity between hosts"
+      ],
+      "steps": [
+        "Set bandwidth limit to 50 MB/s on the source host",
+        "Enable auto-converge on the source host",
+        "Initiate parallel migration with --parallel-connections=3",
+        "Monitor migration progress and convergence",
+        "Verify VM continues running during migration"
+      ],
+      "expected": [
+        "Migration completes successfully",
+        "Bandwidth does not exceed 50 MB/s during migration",
+        "Auto-converge throttles vCPUs if convergence stalls",
+        "VM remains responsive throughout migration",
+        "No data corruption after migration"
+      ],
+      "cleanup": [
+        "Remove bandwidth limit configuration",
+        "Disable auto-converge",
+        "Clean up any temporary migration files"
+      ],
+      "automation_notes": "Use virsh migrate with --bandwidth, --auto-converge, and --parallel flags. Monitor bandwidth with iftop or libvirt stats."
+    },
+    {
+      "id": "TC-PA-037",
+      "category": "Integration",
+      "title": "Parallel migration with TLS encryption and bandwidth limit",
+      "priority": "P1",
+      "description": "Validate that parallel migration with TLS encryption respects bandwidth limits and maintains security.",
+      "preconditions": [
+        "Two hosts with TLS certificates configured for libvirt",
+        "Source VM with 2GB RAM",
+        "TLS-enabled migration setup (tls_port, ca-cert, etc.)",
+        "Bandwidth limit set to 100 MB/s"
+      ],
+      "steps": [
+        "Configure TLS migration on both hosts",
+        "Set bandwidth limit to 100 MB/s",
+        "Start parallel migration with --parallel-connections=2 and --tls",
+        "Capture network traffic to verify encryption",
+        "Monitor bandwidth usage during migration"
+      ],
+      "expected": [
+        "Migration completes successfully over TLS",
+        "All migration traffic is encrypted (TLS 1.2 or higher)",
+        "Bandwidth does not exceed 100 MB/s",
+        "No TLS handshake errors or certificate issues",
+        "VM state is consistent after migration"
+      ],
+      "cleanup": [
+        "Disable TLS migration settings",
+        "Remove bandwidth limit",
+        "Revoke temporary certificates if used"
+      ],
+      "automation_notes": "Use virsh migrate with --tls, --bandwidth, and --parallel flags. Verify encryption with tcpdump or Wireshark."
+    },
+    {
+      "id": "TC-PA-038",
+      "category": "Integration",
+      "title": "Parallel migration with RDMA and auto-converge",
+      "priority": "P2",
+      "description": "Test parallel migration over RDMA transport with auto-converge enabled for high-performance networks.",
+      "preconditions": [
+        "Two hosts with RDMA-capable NICs (InfiniBand or RoCE)",
+        "RDMA transport configured in libvirt",
+        "Source VM with 8GB RAM running memory-intensive workload",
+        "Auto-converge enabled"
+      ],
+      "steps": [
+        "Verify RDMA transport is available on both hosts",
+        "Enable auto-converge on source host",
+        "Initiate parallel migration with --parallel-connections=4 and --rdma",
+        "Monitor RDMA traffic using ibstat or perftest",
+        "Check convergence behavior under memory pressure"
+      ],
+      "expected": [
+        "Migration completes using RDMA transport",
+        "Auto-converge activates if memory dirtying rate is high",
+        "RDMA bandwidth utilization is optimal",
+        "No fallback to TCP during migration",
+        "VM is consistent after migration"
+      ],
+      "cleanup": [
+        "Disable auto-converge",
+        "Reset RDMA configuration if modified",
+        "Clear any RDMA connection state"
+      ],
+      "automation_notes": "Requires RDMA hardware. Use virsh migrate with --rdma, --auto-converge, and --parallel. Monitor with ib_write_bw for bandwidth."
+    },
+    {
+      "id": "TC-PA-039",
+      "category": "Integration",
+      "title": "Parallel migration with bandwidth limit and TLS encryption",
+      "priority": "P1",
+      "description": "Ensure parallel migration with both bandwidth limiting and TLS encryption works without performance degradation.",
+      "preconditions": [
+        "Two hosts with TLS configured",
+        "Source VM with 4GB RAM",
+        "Bandwidth limit set to 200 MB/s",
+        "Network with at least 1 Gbps capacity"
+      ],
+      "steps": [
+        "Configure TLS certificates on both hosts",
+        "Set bandwidth limit to 200 MB/s",
+        "Start parallel migration with --parallel-connections=3 and --tls",
+        "Measure migration time and throughput",
+        "Verify TLS handshake occurs for each parallel connection"
+      ],
+      "expected": [
+        "Migration completes with TLS encryption",
+        "Aggregate bandwidth stays at or below 200 MB/s",
+        "Each parallel connection uses TLS",
+        "Migration time is reasonable (not significantly slower than non-TLS)",
+        "No TLS errors in libvirt logs"
+      ],
+      "cleanup": [
+        "Remove bandwidth limit",
+        "Disable TLS migration settings",
+        "Clean up certificate files if temporary"
+      ],
+      "automation_notes": "Compare migration time with and without TLS to measure overhead. Use openssl s_client to verify TLS connections."
+    },
+    {
+      "id": "TC-PA-040",
+      "category": "Integration",
+      "title": "Parallel migration with RDMA and bandwidth limit",
+      "priority": "P2",
+      "description": "Verify that bandwidth limiting works correctly with RDMA transport during parallel migration.",
+      "preconditions": [
+        "Two hosts with RDMA hardware and drivers",
+        "RDMA transport enabled in libvirt",
+        "Source VM with 6GB RAM",
+        "Bandwidth limit set to 1 GB/s"
+      ],
+      "steps": [
+        "Confirm RDMA link is active (ibstatus)",
+        "Set bandwidth limit to 1 GB/s on source host",
+        "Initiate parallel migration with --parallel-connections=2 and --rdma",
+        "Monitor RDMA bandwidth using ib_read_bw",
+        "Check if bandwidth limit is enforced on RDMA traffic"
+      ],
+      "expected": [
+        "Migration uses RDMA transport",
+        "RDMA bandwidth does not exceed 1 GB/s",
+        "No fallback to TCP",
+        "Migration completes successfully",
+        "VM is operational on destination host"
+      ],
+      "cleanup": [
+        "Remove bandwidth limit",
+        "Reset RDMA configuration",
+        "Verify RDMA link state is normal"
+      ],
+      "automation_notes": "RDMA bandwidth limiting may require kernel or firmware support. Use perf query to monitor actual throughput."
+    },
+    {
+      "id": "TC-PA-041",
+      "category": "Integration",
+      "title": "Parallel migration with TLS, auto-converge, and bandwidth limit",
+      "priority": "P1",
+      "description": "Comprehensive test combining TLS encryption, auto-converge, and bandwidth limiting in a single parallel migration.",
+      "preconditions": [
+        "Two hosts with TLS configured",
+        "Auto-converge enabled on source",
+        "Bandwidth limit set to 150 MB/s",
+        "Source VM with 8GB RAM running stress workload"
+      ],
+      "steps": [
+        "Configure all three features: TLS, auto-converge, bandwidth limit",
+        "Start parallel migration with --parallel-connections=4",
+        "Monitor TLS connections, bandwidth usage, and CPU throttling",
+        "Introduce memory pressure to trigger auto-converge",
+        "Verify all features work simultaneously"
+      ],
+      "expected": [
+        "Migration completes with all features active",
+        "TLS encryption is applied to all parallel connections",
+        "Bandwidth stays within 150 MB/s limit",
+        "Auto-converge throttles vCPUs when needed",
+        "No feature conflicts or errors in logs",
+        "VM is consistent and responsive after migration"
+      ],
+      "cleanup": [
+        "Disable auto-converge",
+        "Remove bandwidth limit",
+        "Disable TLS migration settings",
+        "Clean up any temporary configurations"
+      ],
+      "automation_notes": "This is a stress test. Use multiple monitoring tools: tcpdump for TLS, libvirt stats for bandwidth, and top for CPU throttling."
+    }
+  ]
+}
