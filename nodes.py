@@ -5,7 +5,7 @@ from typing import Literal
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import MessagesState
 
-from config import get_research_model, get_generator_model, get_reviewer_model
+from config import get_research_model, get_generator_model, get_reviewer_model, get_knowledge_store
 from prompts import RESEARCH_PROMPT, ANALYZE_PROMPT, GENERATE_PROMPT, REVIEW_PROMPT
 from tools import RESEARCH_TOOLS
 
@@ -13,7 +13,37 @@ EXPERIENCE_DIR = os.path.join(os.path.dirname(__file__), "experience")
 
 
 def load_experience(state):
-    """Load user domain expertise from experience/*.md files. No LLM call."""
+    """Load relevant domain expertise using RAG retrieval from Chroma.
+
+    Falls back to file concatenation if RAG is unavailable.
+    """
+    feature = state["feature_name"]
+
+    try:
+        store = get_knowledge_store()
+
+        # Retrieve relevant knowledge for this feature
+        relevant_chunks = store.retrieve_for_context(
+            feature=feature,
+            context="general",
+            k=10
+        )
+
+        if relevant_chunks:
+            chunk_count = len([l for l in relevant_chunks.split('\n') if l.startswith('###')])
+            print(f"  Retrieved {chunk_count} relevant knowledge chunks via RAG")
+            return {"user_experience": relevant_chunks}
+        else:
+            print("  No RAG knowledge found, falling back to file concatenation")
+            return _load_experience_from_files()
+
+    except Exception as e:
+        print(f"  RAG retrieval failed ({e}), falling back to file concatenation")
+        return _load_experience_from_files()
+
+
+def _load_experience_from_files():
+    """Fallback: original file concatenation method."""
     merged = []
     if os.path.isdir(EXPERIENCE_DIR):
         for fname in sorted(os.listdir(EXPERIENCE_DIR)):
