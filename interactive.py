@@ -239,3 +239,103 @@ class FeedbackCollector:
             lines.append(f"- {tc_id}: {issue}")
 
         return "\n".join(lines)
+
+
+class InteractiveCommands:
+    """Handlers for special commands like /research and /teach (Phase 3)."""
+
+    @staticmethod
+    def handle_research_command(feature: str = ""):
+        """Manual command to fetch and learn from external resource.
+
+        Args:
+            feature: Feature context (optional) for better metadata tagging
+        """
+        print("\n" + "=" * 80)
+        print("/research - Add knowledge from external resource")
+        print("=" * 80)
+        print("\nSupported sources:")
+        print("  - libvirt docs: https://libvirt.org/...")
+        print("  - QEMU docs: https://qemu.org/...")
+        print("  - GitLab commits: https://gitlab.com/.../commit/...")
+        print("  - GitLab source: https://gitlab.com/.../blob/... or .../raw/...")
+        print("  - API reference: Any documentation URL\n")
+
+        url = input("Enter URL (or 'cancel' to skip): ").strip()
+
+        if not url or url.lower() == "cancel":
+            print("Cancelled.")
+            return False
+
+        # Fetch content
+        from tools import fetch_url
+        print("\nFetching content...")
+        content = fetch_url.invoke({"url": url})
+
+        if "Error" in content:
+            print(f"❌ Failed to fetch: {content}")
+            return False
+
+        print(f"✓ Fetched {len(content)} characters")
+
+        # Prompt for metadata
+        if not feature:
+            feature = input("Feature tag (e.g. 'migration', 'snapshot'): ").strip()
+        else:
+            print(f"\nFeature: {feature}")
+
+        resource_type = input("Type [doc/commit/code/api-ref] (default: doc): ").strip() or "doc"
+
+        # Add to knowledge store
+        try:
+            from knowledge_store import KnowledgeStore
+            from datetime import datetime
+
+            store = KnowledgeStore()
+            _infer_type = _infer_resource_type_cmd
+            resource_type = _infer_type(url) if not resource_type else resource_type
+
+            metadata = {
+                "source_type": "external_resource",
+                "url": url,
+                "resource_type": resource_type,
+                "feature_tags": [feature] if feature else [],
+                "date_added": datetime.now().isoformat()
+            }
+
+            store.add_from_external_resource(url, content, resource_type, metadata)
+            print(f"\n✓ Added knowledge from {url}")
+            return True
+
+        except ImportError:
+            print("❌ Knowledge store not available. Please install chromadb.")
+            return False
+        except Exception as e:
+            print(f"❌ Error adding knowledge: {e}")
+            return False
+
+
+def _infer_resource_type_cmd(url: str) -> str:
+    """Infer resource type from URL pattern (for /research command).
+
+    Args:
+        url: URL to analyze
+
+    Returns:
+        Resource type: 'doc', 'commit', 'code', or 'api-ref'
+    """
+    url_lower = url.lower()
+
+    # Check libvirt/qemu first (highest priority - they have /api/ subpages but are docs)
+    if any(d in url_lower for d in ["libvirt.org", "qemu.org"]):
+        return "doc"
+    elif "gitlab.com" in url_lower and "/commit/" in url_lower:
+        return "commit"
+    elif "gitlab.com" in url_lower and ("/blob/" in url_lower or "/raw/" in url_lower):
+        return "code"
+    elif any(p in url_lower for p in ["/api/", "/apidoc", "api-reference", "api."]):
+        return "api-ref"
+    elif "/docs/" in url_lower:
+        return "doc"
+    else:
+        return "doc"

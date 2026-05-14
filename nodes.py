@@ -66,7 +66,7 @@ def load_feedback(state):
 
 
 def research_feature(state):
-    """Research the feature using LLM with tool-calling loop."""
+    """Research the feature using LLM with tool-calling loop + knowledge retention."""
     feature = state["feature_name"]
     experience = state.get("user_experience", "")
 
@@ -74,9 +74,14 @@ def research_feature(state):
     model = get_research_model().bind_tools(RESEARCH_TOOLS)
     messages = [HumanMessage(content=prompt)]
 
+    # Track fetched resources for learning
+    fetched_resources = []
+
     for _ in range(5):
         response = model.invoke(messages)
         if not response.tool_calls:
+            # Research complete, now learn from fetched resources
+            _learn_from_research(feature, fetched_resources)
             return {"research_notes": response.content, "messages": [response]}
 
         messages.append(response)
@@ -87,7 +92,16 @@ def research_feature(state):
             result = tool_fn.invoke(tool_args)
             messages.append(ToolMessage(content=str(result), tool_call_id=tc["id"]))
 
+            # Track fetched URL for knowledge retention
+            if tool_name == "fetch_url":
+                fetched_resources.append({
+                    "url": tool_args["url"],
+                    "content": result,
+                    "feature": feature
+                })
+
     final = model.invoke(messages)
+    _learn_from_research(feature, fetched_resources)
     return {"research_notes": final.content, "messages": [final]}
 
 
@@ -342,3 +356,67 @@ def route_after_feedback(state) -> Literal["generate_test_cases", "save_output"]
         return "save_output"
 
     return "generate_test_cases"
+
+
+def _learn_from_research(feature: str, resources: list[dict]):
+    """Add fetched external resources to knowledge store (Phase 3 - External Learning)."""
+    if not resources:
+        return
+
+    try:
+        from knowledge_store import KnowledgeStore
+        from datetime import datetime
+    except ImportError:
+        # Knowledge store not available, skip learning
+        return
+
+    store = KnowledgeStore()
+    learned_count = 0
+
+    for res in resources:
+        url = res["url"]
+        content = res.get("content", "")
+
+        # Skip error responses
+        if "Error" in content or "error" in content.lower():
+            continue
+
+        # Infer resource type from URL
+        resource_type = _infer_resource_type(url)
+
+        metadata = {
+            "source_type": "external_resource",
+            "url": url,
+            "resource_type": resource_type,
+            "feature_tags": [feature],
+            "date_added": datetime.now().isoformat()
+        }
+
+        try:
+            store.add_from_external_resource(url, content, resource_type, metadata)
+            learned_count += 1
+        except Exception as e:
+            # Silently skip if learning fails, don't block research
+            pass
+
+    if learned_count > 0:
+        print(f"  ✓ Learned from {learned_count} external resources")
+
+
+def _infer_resource_type(url: str) -> str:
+    """Infer resource type from URL pattern."""
+    url_lower = url.lower()
+
+    # Check libvirt/qemu first (highest priority - they have /api/ subpages but are docs)
+    if any(d in url_lower for d in ["libvirt.org", "qemu.org"]):
+        return "doc"
+    elif "gitlab.com" in url_lower and "/commit/" in url_lower:
+        return "commit"
+    elif "gitlab.com" in url_lower and ("/blob/" in url_lower or "/raw/" in url_lower):
+        return "code"
+    elif any(p in url_lower for p in ["/api/", "/apidoc", "api-reference", "api."]):
+        return "api-ref"
+    elif "/docs/" in url_lower:
+        return "doc"
+    else:
+        return "doc"
