@@ -244,3 +244,101 @@ def route_after_review(state) -> Literal["generate_test_cases", "save_output"]:
     if "APPROVED" in notes or iteration >= 3:
         return "save_output"
     return "generate_test_cases"
+
+
+def collect_human_feedback(state):
+    """Interactive feedback collection node for Phase 2.
+
+    Displays test cases and collects structured feedback from user.
+    Returns control to regenerate test cases or save if approved.
+    """
+    # Skip if not in interactive mode
+    if not state.get("interactive_mode", False):
+        return {}
+
+    from interactive import FeedbackCollector
+
+    collector = FeedbackCollector(cases_per_page=10)
+    test_cases = state.get("test_cases", [])
+    round_num = state.get("current_round", 0) + 1
+    max_rounds = 5
+
+    print(f"\n{'='*80}")
+    print(f"Feedback Round {round_num}/{max_rounds}")
+    print(f"{'='*80}\n")
+
+    if not test_cases:
+        print("No test cases to display.")
+        return {"human_approved": True, "current_round": round_num}
+
+    # Show initial batch of test cases
+    collector.display_test_cases(test_cases, start_idx=0)
+
+    feedback_items = []
+
+    # Main feedback loop
+    while True:
+        action_result = collector.prompt_for_action(test_cases)
+        action = action_result.get("action")
+        data = action_result.get("data", {})
+
+        if action == "approve":
+            print("\n✓ All test cases approved.")
+            return {
+                "human_approved": True,
+                "current_round": round_num,
+                "messages": [AIMessage(content="User approved all test cases.")],
+            }
+
+        elif action == "feedback":
+            tc_id = data.get("test_case_id")
+            tc_number = data.get("test_case_number")
+            issue = data.get("issue")
+            feedback_items.append({"test_case_id": tc_id, "issue": issue})
+            print(f"\n✓ Feedback recorded for {tc_id}\n")
+
+        elif action == "next":
+            offset = data.get("offset", 0)
+            collector.display_test_cases(test_cases, start_idx=offset)
+
+        elif action == "prev":
+            offset = data.get("offset", 0)
+            collector.display_test_cases(test_cases, start_idx=offset)
+
+        elif action == "quit":
+            print("\nExiting without saving.")
+            return {"human_approved": False, "messages": [AIMessage(content="User quit.")]}
+
+        elif action == "summary":
+            collector.show_summary(state.get("feedback_rounds", []))
+
+    # Convert feedback items to string for prompt injection
+    if feedback_items:
+        feedback_text = collector.get_feedback_prompt(feedback_items)
+
+        return {
+            "human_feedback": feedback_text,
+            "current_round": round_num,
+            "feedback_rounds": state.get("feedback_rounds", [])
+            + [{"round": round_num, "items": feedback_items}],
+            "messages": [AIMessage(content=f"Collected {len(feedback_items)} feedback items.")],
+        }
+    else:
+        # No feedback given, show again
+        collector.display_test_cases(test_cases)
+        return {}
+
+
+def route_after_feedback(state) -> Literal["generate_test_cases", "save_output"]:
+    """Route based on user approval or max feedback rounds."""
+    if state.get("human_approved", False):
+        return "save_output"
+
+    current_round = state.get("current_round", 0)
+    max_rounds = 5
+
+    if current_round >= max_rounds:
+        print(f"\n⚠ Max feedback rounds ({max_rounds}) reached. Saving current version.")
+        return "save_output"
+
+    return "generate_test_cases"

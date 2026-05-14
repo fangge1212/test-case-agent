@@ -27,6 +27,11 @@ class AgentState(TypedDict):
     test_cases: list[dict]
     review_notes: str
     iteration: int
+    # Phase 2: Interactive feedback
+    interactive_mode: bool
+    current_round: int
+    feedback_rounds: list[dict]
+    human_approved: bool
 
 
 def save_output(state):
@@ -43,11 +48,14 @@ def save_output(state):
     return {"messages": [AIMessage(content=str(result))]}
 
 
-def build_graph(feedback_path: str = ""):
+def build_graph(feedback_path: str = "", interactive: bool = False):
     """Build the test case generation graph.
     Args:
-        feedback_path: Path to feedback file (.md or .txt). If set, load and skip to generation.
+        feedback_path: Path to feedback file (.md or .txt) for batch feedback mode
+        interactive: If True, enable interactive feedback mode
     """
+    from nodes import collect_human_feedback, route_after_feedback as route_interactive
+
     workflow = StateGraph(AgentState)
 
     workflow.add_node("load_experience", load_experience)
@@ -57,13 +65,34 @@ def build_graph(feedback_path: str = ""):
     workflow.add_node("auto_review", auto_review)
     workflow.add_node("save_output", save_output)
     workflow.add_node("load_feedback", load_feedback)
+    workflow.add_node("collect_human_feedback", collect_human_feedback)
 
     if feedback_path:
+        # Batch mode: file-based feedback
         workflow.add_edge(START, "load_feedback")
         workflow.add_edge("load_feedback", "generate_test_cases")
         workflow.add_edge("generate_test_cases", "save_output")
         workflow.add_edge("save_output", END)
+
+    elif interactive:
+        # Interactive mode: human-in-the-loop feedback
+        workflow.add_edge(START, "load_experience")
+        workflow.add_edge("load_experience", "research_feature")
+        workflow.add_edge("research_feature", "analyze_test_surface")
+        workflow.add_edge("analyze_test_surface", "generate_test_cases")
+        workflow.add_edge("generate_test_cases", "collect_human_feedback")
+        workflow.add_conditional_edges(
+            "collect_human_feedback",
+            route_interactive,
+            {
+                "generate_test_cases": "generate_test_cases",
+                "save_output": "save_output",
+            },
+        )
+        workflow.add_edge("save_output", END)
+
     else:
+        # Auto mode: auto-review without human feedback
         workflow.add_edge(START, "load_experience")
         workflow.add_edge("load_experience", "research_feature")
         workflow.add_edge("research_feature", "analyze_test_surface")

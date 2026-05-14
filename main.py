@@ -11,18 +11,22 @@ from config import setup_env
 from graph import build_graph
 
 
-def run(feature: str, feedback_path: str = ""):
+def run(feature: str, feedback_path: str = "", interactive: bool = False):
     setup_env()
     print(f"\n{'='*60}")
     print(f"Test Case Design Agent — {feature}")
     print(f"{'='*60}\n")
 
     if feedback_path:
-        print(f"Mode: Feedback (loading from {feedback_path}, regenerating test cases)\n")
+        mode = "Feedback (file-based)"
+    elif interactive:
+        mode = "Interactive (human-in-the-loop)"
     else:
-        print("Mode: Generate (research + analyze + generate)\n")
+        mode = "Auto (generate + auto-review)"
 
-    graph = build_graph(feedback_path=feedback_path)
+    print(f"Mode: {mode}\n")
+
+    graph = build_graph(feedback_path=feedback_path, interactive=interactive)
 
     initial_state = {
         "feature_name": feature,
@@ -34,6 +38,11 @@ def run(feature: str, feedback_path: str = ""):
         "test_cases": [],
         "review_notes": "",
         "iteration": 0,
+        # Phase 2: Interactive feedback
+        "interactive_mode": interactive,
+        "current_round": 0,
+        "feedback_rounds": [],
+        "human_approved": False,
     }
 
     for chunk in graph.stream(initial_state):
@@ -63,6 +72,11 @@ if __name__ == "__main__":
         default="",
         help="Path to feedback file (.md or .txt) with human review comments",
     )
+    parser.add_argument(
+        "--interactive", "-i",
+        action="store_true",
+        help="Enable interactive feedback mode (pause after generation to collect feedback)",
+    )
     args = parser.parse_args()
 
-    run(args.feature, args.feedback)
+    run(args.feature, args.feedback, args.interactive)
