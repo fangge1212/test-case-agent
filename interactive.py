@@ -314,6 +314,91 @@ class InteractiveCommands:
             print(f"❌ Error adding knowledge: {e}")
             return False
 
+    @staticmethod
+    def handle_teach_command(feature: str = ""):
+        """Collect user-taught knowledge and add to knowledge store.
+
+        Args:
+            feature: Feature context (optional) for better metadata tagging
+        """
+        print("\n" + "=" * 80)
+        print("Teaching Mode - Add your knowledge to the agent")
+        print("=" * 80)
+        print("\nEnter your knowledge (supports markdown).")
+        print("Type 'END' on a line by itself to finish, or 'cancel' to abort.\n")
+
+        lines = []
+        while True:
+            line = input()
+            if line.strip() == "END":
+                break
+            if line.strip().lower() == "cancel":
+                print("Cancelled.")
+                return False
+            lines.append(line)
+
+        content = "\n".join(lines).strip()
+        if not content:
+            print("No content provided. Cancelled.")
+            return False
+
+        print(f"\n✓ Collected {len(content)} characters of knowledge")
+
+        # Collect metadata
+        print("\nMetadata:")
+        title = input("  Title: ").strip()
+        if not title:
+            print("Title is required. Cancelled.")
+            return False
+
+        knowledge_type = input("  Type [verification/pitfall/config/performance] (default: expert_guidance): ").strip()
+        knowledge_type = knowledge_type or "expert_guidance"
+
+        if not feature:
+            feature_tags_input = input("  Feature tags (comma-separated, e.g. 'checkpoint,snapshot'): ").strip()
+            feature_tags = [t.strip() for t in feature_tags_input.split(",") if t.strip()] if feature_tags_input else []
+        else:
+            print(f"  Feature tags: {feature}")
+            feature_tags = [feature]
+
+        # Add to knowledge store
+        try:
+            from knowledge_store import KnowledgeStore
+            from datetime import datetime
+
+            store = KnowledgeStore()
+
+            metadata = {
+                "source_type": "user_taught",
+                "section_title": title,
+                "knowledge_type": knowledge_type,
+                "feature_tags": feature_tags,
+                "date_added": datetime.now().isoformat(),
+            }
+
+            # Chunk content and add
+            chunks = store._chunk_text(content, chunk_size=300)
+            for i, chunk in enumerate(chunks):
+                chunk_metadata = {
+                    **metadata,
+                    "chunk_index": i,
+                    "total_chunks": len(chunks),
+                }
+                store.add_text_chunk(chunk, chunk_metadata)
+
+            print(f"\n✓ Added {len(chunks)} knowledge chunk(s) to the store")
+            print(f"  Title: {title}")
+            print(f"  Type: {knowledge_type}")
+            print(f"  Features: {', '.join(feature_tags) if feature_tags else 'none'}")
+            return True
+
+        except ImportError:
+            print("❌ Knowledge store not available. Please install chromadb.")
+            return False
+        except Exception as e:
+            print(f"❌ Error adding knowledge: {e}")
+            return False
+
 
 def _infer_resource_type_cmd(url: str) -> str:
     """Infer resource type from URL pattern (for /research command).

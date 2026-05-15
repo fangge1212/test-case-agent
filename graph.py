@@ -12,6 +12,7 @@ from nodes import (
     generate_test_cases,
     auto_review,
     route_after_review,
+    learn_from_test_cases,
 )
 from tools import save_test_plan
 
@@ -66,6 +67,7 @@ def build_graph(feedback_path: str = "", interactive: bool = False):
     workflow.add_node("save_output", save_output)
     workflow.add_node("load_feedback", load_feedback)
     workflow.add_node("collect_human_feedback", collect_human_feedback)
+    workflow.add_node("learn_from_test_cases", learn_from_test_cases)
 
     if feedback_path:
         # Batch mode: file-based feedback
@@ -89,7 +91,8 @@ def build_graph(feedback_path: str = "", interactive: bool = False):
                 "save_output": "save_output",
             },
         )
-        workflow.add_edge("save_output", END)
+        workflow.add_edge("save_output", "learn_from_test_cases")
+        workflow.add_edge("learn_from_test_cases", END)
 
     else:
         # Auto mode: auto-review without human feedback
@@ -106,6 +109,7 @@ def build_graph(feedback_path: str = "", interactive: bool = False):
                 "save_output": "save_output",
             },
         )
-        workflow.add_edge("save_output", END)
+        workflow.add_edge("save_output", "learn_from_test_cases")
+        workflow.add_edge("learn_from_test_cases", END)
 
     return workflow.compile()

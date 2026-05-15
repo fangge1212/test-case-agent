@@ -26,6 +26,27 @@ def run(feature: str, feedback_path: str = "", interactive: bool = False):
 
     print(f"Mode: {mode}\n")
 
+    # Phase 4: Pre-run command loop for knowledge management
+    if interactive:
+        from interactive import InteractiveCommands
+        print("Commands: /teach (add knowledge), /research (fetch & learn), /start (begin)\n")
+        while True:
+            cmd = input("> ").strip()
+            if cmd == "/teach":
+                InteractiveCommands.handle_teach_command(feature)
+            elif cmd == "/research":
+                InteractiveCommands.handle_research_command(feature)
+            elif cmd == "/start":
+                break
+            elif cmd == "/help":
+                print("  /teach    - Add your knowledge to the agent")
+                print("  /research - Fetch and learn from an external URL")
+                print("  /start    - Begin test case generation")
+                print("  /help     - Show this help")
+            else:
+                print("Unknown command. Type /help for options.")
+            print()
+
     graph = build_graph(feedback_path=feedback_path, interactive=interactive)
 
     initial_state = {

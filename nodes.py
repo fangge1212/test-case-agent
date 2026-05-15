@@ -106,10 +106,32 @@ def research_feature(state):
 
 
 def analyze_test_surface(state):
-    """Analyze the test surface from research notes."""
+    """Analyze the test surface from research notes with context-specific RAG."""
     feature = state["feature_name"]
     notes = state.get("research_notes", "")
     experience = state.get("user_experience", "")
+
+    # Phase 4: Pull context-specific knowledge for focused analysis
+    try:
+        store = get_knowledge_store()
+        boundary_knowledge = store.retrieve_for_context(feature, "boundary", k=3)
+        error_knowledge = store.retrieve_for_context(feature, "error", k=3)
+        perf_knowledge = store.retrieve_for_context(feature, "performance", k=3)
+
+        context_parts = []
+        if boundary_knowledge:
+            context_parts.append(f"## Boundary Testing Guidance:\n{boundary_knowledge}")
+        if error_knowledge:
+            context_parts.append(f"## Error Testing Guidance:\n{error_knowledge}")
+        if perf_knowledge:
+            context_parts.append(f"## Performance Testing Guidance:\n{perf_knowledge}")
+
+        if context_parts:
+            context_guidance = "\n\n---\n\n".join(context_parts)
+            experience = f"{experience}\n\n---\n\n# Context-Specific Guidance\n\n{context_guidance}"
+            print(f"  Retrieved context-specific knowledge: boundary, error, performance")
+    except Exception:
+        pass  # Graceful fallback: use existing experience as-is
 
     prompt = ANALYZE_PROMPT.format(
         feature_name=feature, research_notes=notes, user_experience=experience
@@ -420,3 +442,127 @@ def _infer_resource_type(url: str) -> str:
         return "doc"
     else:
         return "doc"
+
+
+def learn_from_test_cases(state):
+    """Extract reusable patterns from approved test cases and add to knowledge store.
+
+    Only learns from approved test cases (human_approved=True) to ensure quality.
+    Extracts: verification commands, preconditions, and cleanup steps.
+    """
+    test_cases = state.get("test_cases", [])
+    if not test_cases:
+        return {}
+
+    feature = state["feature_name"]
+
+    try:
+        from knowledge_store import KnowledgeStore
+        from datetime import datetime
+    except ImportError:
+        return {}
+
+    store = KnowledgeStore()
+    patterns_learned = 0
+
+    for tc in test_cases:
+        # Extract verification commands from steps and expected results
+        verification_cmds = _extract_verification_commands(tc)
+        for cmd in verification_cmds:
+            metadata = {
+                "source_type": "test_pattern",
+                "pattern_type": "verification_cmd",
+                "source_test_id": tc.get("id", "unknown"),
+                "category": tc.get("category", "unknown"),
+                "feature_tags": [feature],
+                "date_added": datetime.now().isoformat(),
+            }
+            chunk_text = f"Verification command for {feature}: {cmd}\n"
+            chunk_text += f"Context: {tc.get('title', '')}"
+            store.add_text_chunk(chunk_text, metadata)
+            patterns_learned += 1
+
+        # Extract preconditions as reusable setup patterns
+        preconditions = tc.get("preconditions", [])
+        if preconditions:
+            precond_text = "\n".join(preconditions)
+            metadata = {
+                "source_type": "test_pattern",
+                "pattern_type": "precondition",
+                "source_test_id": tc.get("id", "unknown"),
+                "category": tc.get("category", "unknown"),
+                "feature_tags": [feature],
+                "date_added": datetime.now().isoformat(),
+            }
+            chunk_text = (
+                f"Preconditions for {tc.get('category', '')} testing of {feature}:\n"
+                f"{precond_text}"
+            )
+            store.add_text_chunk(chunk_text, metadata)
+            patterns_learned += 1
+
+        # Extract cleanup steps as reusable patterns
+        cleanup = tc.get("cleanup", [])
+        if cleanup:
+            cleanup_text = "\n".join(cleanup)
+            metadata = {
+                "source_type": "test_pattern",
+                "pattern_type": "cleanup",
+                "source_test_id": tc.get("id", "unknown"),
+                "category": tc.get("category", "unknown"),
+                "feature_tags": [feature],
+                "date_added": datetime.now().isoformat(),
+            }
+            chunk_text = (
+                f"Cleanup steps for {tc.get('category', '')} testing of {feature}:\n"
+                f"{cleanup_text}"
+            )
+            store.add_text_chunk(chunk_text, metadata)
+            patterns_learned += 1
+
+    if patterns_learned > 0:
+        print(f"  ✓ Learned {patterns_learned} patterns from {len(test_cases)} test cases")
+
+    return {
+        "messages": [AIMessage(content=f"Learned {patterns_learned} patterns from approved test cases.")],
+    }
+
+
+def _extract_verification_commands(test_case: dict) -> list[str]:
+    """Extract shell commands used for verification from test steps and expected results.
+
+    Args:
+        test_case: Test case dict with steps and expected fields
+
+    Returns:
+        Deduplicated list of verification commands found
+    """
+    import re
+
+    commands = []
+    all_text = " ".join(
+        test_case.get("steps", []) + test_case.get("expected", [])
+    )
+
+    # Look for backtick-wrapped commands
+    backtick_cmds = re.findall(r"`([^`]+)`", all_text)
+    commands.extend(cmd.strip() for cmd in backtick_cmds if len(cmd.strip()) > 2)
+
+    # Look for common libvirt/QEMU CLI tools (limit to 60 chars to avoid over-match)
+    cmd_patterns = [
+        r"\b(virsh\s+\S+(?:\s+\S+){0,6})",
+        r"\b(ss\s+-[a-zA-Z]+(?:\s+\S+){0,3})",
+        r"\b(netstat\s+-[a-zA-Z]+(?:\s+\S+){0,3})",
+        r"\b(qemu-[a-zA-Z]+\s+\S+(?:\s+\S+){0,4})",
+        r"\b(systemctl\s+\S+\s+\S+)",
+    ]
+
+    for pattern in cmd_patterns:
+        matches = re.findall(pattern, all_text, re.IGNORECASE)
+        for m in matches:
+            m_clean = m.strip().rstrip("`")
+            if len(m_clean) < 100:  # Skip overly long matches (likely cross-backtick)
+                commands.append(m_clean)
+
+    # Deduplicate, keep only reasonable-length commands
+    return list(set(c for c in commands if 3 < len(c) < 100))[:10]
