@@ -320,11 +320,19 @@ def collect_human_feedback(state):
 
         if action == "approve":
             print("\n✓ All test cases approved.")
-            return {
+            result = {
                 "human_approved": True,
                 "current_round": round_num,
                 "messages": [AIMessage(content="User approved all test cases.")],
             }
+            if feedback_items:
+                feedback_text = collector.get_feedback_prompt(feedback_items)
+                result["human_feedback"] = feedback_text
+                result["feedback_rounds"] = (
+                    state.get("feedback_rounds", [])
+                    + [{"round": round_num, "items": list(feedback_items)}]
+                )
+            return result
 
         elif action == "feedback":
             tc_id = data.get("test_case_id")
@@ -346,23 +354,10 @@ def collect_human_feedback(state):
             return {"human_approved": False, "messages": [AIMessage(content="User quit.")]}
 
         elif action == "summary":
-            collector.show_summary(state.get("feedback_rounds", []))
-
-    # Convert feedback items to string for prompt injection
-    if feedback_items:
-        feedback_text = collector.get_feedback_prompt(feedback_items)
-
-        return {
-            "human_feedback": feedback_text,
-            "current_round": round_num,
-            "feedback_rounds": state.get("feedback_rounds", [])
-            + [{"round": round_num, "items": feedback_items}],
-            "messages": [AIMessage(content=f"Collected {len(feedback_items)} feedback items.")],
-        }
-    else:
-        # No feedback given, show again
-        collector.display_test_cases(test_cases)
-        return {}
+            all_rounds = list(state.get("feedback_rounds", []))
+            if feedback_items:
+                all_rounds.append({"round": round_num, "items": list(feedback_items)})
+            collector.show_summary(all_rounds)
 
 
 def route_after_feedback(state) -> Literal["generate_test_cases", "save_output"]:
